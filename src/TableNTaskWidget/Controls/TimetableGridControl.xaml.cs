@@ -17,10 +17,19 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
     private List<ScheduleEntry> _entries = [];
     private Dictionary<string, CategoryDefinition> _categories = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, int> _linkedTaskCounts = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, BlockSwatch> _resolvedColors = new(StringComparer.OrdinalIgnoreCase);
 
-    private bool _isTodayMode;
+    private bool _userTodayMode;
+    private bool _effectiveTodayMode;
+    private bool _showClockHighlight = true;
     private DayOfWeek _focusedDay = DateTime.Now.DayOfWeek;
     private string? _highlightedEntryId;
+    private int? _currentSlotIndex;
+    private DateTime _lastLocalNow = DateTime.Now;
+    private double _lastViewportWidth;
+    private double _lastViewportHeight;
+    private TimetableLayoutPlan? _lastLayoutPlan;
+    private bool _isRebuilding;
 
     private readonly HashSet<CellCoord> _selectedCells = [];
     private readonly Dictionary<CellCoord, Border> _cellBorders = [];
@@ -40,6 +49,8 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
     }
 
     public DayOfWeek FocusedDay => _focusedDay;
+    public bool ShowClockHighlight { get => _showClockHighlight; set => _showClockHighlight = value; }
+    public IReadOnlyDictionary<string, BlockSwatch> ResolvedColors => _resolvedColors;
 
     public void Render(
         ScheduleBoard board,
@@ -55,46 +66,10 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
         _entries = entries.ToList();
         _categories = categories.ToDictionary(c => c.Key, StringComparer.OrdinalIgnoreCase);
         _linkedTaskCounts = new Dictionary<string, int>(linkedTaskCounts, StringComparer.OrdinalIgnoreCase);
-        _isTodayMode = isTodayMode;
+        _userTodayMode = isTodayMode;
+        _lastLocalNow = localNow;
 
-        var clock = ScheduleClockEngine.Evaluate(localNow, _allSlots,
-            _entries.Where(e => e.DayOfWeek == localNow.DayOfWeek).ToList());
-
-        _visibleSlots = ScheduleClockEngine.GetVisibleSlots(
-            _allSlots,
-            _entries,
-            clock.CurrentSlot?.SlotIndex,
-            board.HideUnusedEdgeSlots).ToList();
-
-        // Prune selection to valid visible slots
-        var validVisible = _visibleSlots
-            .Where(s => !s.IsBreak && s.SlotIndex.HasValue)
-            .Select(s => s.SlotIndex!.Value)
-            .ToHashSet();
-        _selectedCells.RemoveWhere(c => !validVisible.Contains(c.SlotIndex));
-
-        _cellBorders.Clear();
-        TimetableHostGrid.Children.Clear();
-        TimetableHostGrid.RowDefinitions.Clear();
-        TimetableHostGrid.ColumnDefinitions.Clear();
-
-        if (_isTodayMode)
-        {
-            TodayNavBar.Visibility = Visibility.Visible;
-            var isActualToday = _focusedDay == localNow.DayOfWeek;
-            TodayDayTitle.Text = isActualToday
-                ? $"{_focusedDay} (Today) · {board.Name}"
-                : $"{_focusedDay} · {board.Name}";
-            BuildTodayAgenda(localNow, clock.CurrentSlot);
-        }
-        else
-        {
-            TodayNavBar.Visibility = Visibility.Collapsed;
-            BuildWeeklyGrid(board, localNow, clock.CurrentSlot);
-        }
-
-        UpdateSelectionVisuals();
-        UpdateFooterHints();
+        RebuildLayout();
     }
 
     public void HighlightEntry(string? entryId)
@@ -111,31 +86,146 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
         UpdateFooterHints();
     }
 
-    private void BuildWeeklyGrid(ScheduleBoard board, DateTime localNow, TimeSlotDefinition? currentSlot)
+    public IReadOnlyList<string> GetNeighborColorsForEntry(ScheduleEntry entry)
     {
-        var days = board.ActiveDays
-            .Distinct()
-            .OrderBy(SlotSelectionMerger.DaySortOrder)
-            .ToList();
-
-        if (days.Count == 0)
+        if (_board is null) return [];
+        var orderedDays = GetOrderedActiveDays(_board);
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var other in _entries)
         {
-            days = [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday];
+            if (!BlockColorPalette.AreTouching(entry, other, orderedDays)) continue;
+            if (!string.IsNullOrWhiteSpace(other.Id) && _resolvedColors.TryGetValue(other.Id, out var swatch))
+            {
+                result.Add(swatch.FillHex);
+            }
         }
+        return result.ToList();
+    }
 
-        // Column 0: Time rail
-        TimetableHostGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
+    public IReadOnlyList<string> GetNeighborColorsForSpans(IReadOnlyList<MergedSlotSpan> spans)
+    {
+        if (_board is null) return [];
+        var orderedDays = GetOrderedActiveDays(_board);
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var span in spans)
+        {
+            var probe = new ScheduleEntry
+            {
+                Id = "__probe__",
+                DayOfWeek = span.Day,
+                StartSlotIndex = span.StartSlotIndex,
+                EndSlotIndex = span.EndSlotIndex
+            };
+            foreach (var other in _entries)
+            {
+                if (!BlockColorPalette.AreTouching(probe, other, orderedDays)) continue;
+                if (!string.IsNullOrWhiteSpace(other.Id) && _resolvedColors.TryGetValue(other.Id, out var swatch))
+                {
+                    result.Add(swatch.FillHex);
+                }
+            }
+        }
+        return result.ToList();
+    }
+
+    private void GridScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_board is null || _isRebuilding) return;
+        var w = GridScrollViewer.ActualWidth;
+        var h = GridScrollViewer.ActualHeight;
+        if (Math.Abs(w - _lastViewportWidth) < 2 && Math.Abs(h - _lastViewportHeight) < 2) return;
+        RebuildLayout();
+    }
+
+    private void RebuildLayout()
+    {
+        if (_board is null || _isRebuilding) return;
+        _isRebuilding = true;
+        try
+        {
+            _lastViewportWidth = GridScrollViewer.ActualWidth;
+            _lastViewportHeight = GridScrollViewer.ActualHeight;
+
+            var days = GetOrderedActiveDays(_board);
+            var clock = _showClockHighlight
+                ? ScheduleClockEngine.Evaluate(_lastLocalNow, _allSlots, _entries.Where(e => e.DayOfWeek == _lastLocalNow.DayOfWeek).ToList())
+                : new ScheduleClockSnapshot(null, null, null, null, null, null);
+
+            _currentSlotIndex = clock.CurrentSlot is not null && !clock.CurrentSlot.IsBreak
+                ? clock.CurrentSlot.SlotIndex
+                : null;
+
+            var plan = TimetableLayoutEngine.ComputeLayout(
+                _lastViewportWidth,
+                _lastViewportHeight,
+                _allSlots,
+                _entries,
+                days,
+                _currentSlotIndex,
+                _board.HideUnusedEdgeSlots,
+                _userTodayMode);
+
+            _lastLayoutPlan = plan;
+            _visibleSlots = plan.VisibleSlots.ToList();
+            _effectiveTodayMode = plan.UseTodayCompactMode;
+            _resolvedColors = BlockColorPalette.ResolveBoardColors(_entries, days);
+
+            GridScrollViewer.VerticalScrollBarVisibility = plan.NeedsVerticalScroll
+                ? ScrollBarVisibility.Auto
+                : ScrollBarVisibility.Hidden;
+
+            var validVisible = _visibleSlots
+                .Where(s => !s.IsBreak && s.SlotIndex.HasValue)
+                .Select(s => s.SlotIndex!.Value)
+                .ToHashSet();
+            _selectedCells.RemoveWhere(c => !validVisible.Contains(c.SlotIndex));
+
+            _cellBorders.Clear();
+            TimetableHostGrid.Children.Clear();
+            TimetableHostGrid.RowDefinitions.Clear();
+            TimetableHostGrid.ColumnDefinitions.Clear();
+
+            if (_effectiveTodayMode)
+            {
+                TodayNavBar.Visibility = Visibility.Visible;
+                var isActualToday = _focusedDay == _lastLocalNow.DayOfWeek;
+                TodayDayTitle.Text = isActualToday
+                    ? $"{_focusedDay} (Today) · {_board.Name}"
+                    : $"{_focusedDay} · {_board.Name}";
+                BuildTodayAgenda(plan, _lastLocalNow, clock.CurrentSlot);
+            }
+            else
+            {
+                TodayNavBar.Visibility = Visibility.Collapsed;
+                BuildWeeklyGrid(days, plan, _lastLocalNow, clock.CurrentSlot);
+            }
+
+            UpdateSelectionVisuals();
+            UpdateFooterHints();
+        }
+        finally
+        {
+            _isRebuilding = false;
+        }
+    }
+
+    private void BuildWeeklyGrid(
+        List<DayOfWeek> days,
+        TimetableLayoutPlan plan,
+        DateTime localNow,
+        TimeSlotDefinition? currentSlot)
+    {
+        TimetableHostGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(plan.TimeColWidth) });
         foreach (var _ in days)
         {
             TimetableHostGrid.ColumnDefinitions.Add(new ColumnDefinition
             {
                 Width = new GridLength(1, GridUnitType.Star),
-                MinWidth = 76
+                MinWidth = TimetableLayoutEngine.MinDayColWidth
             });
         }
 
-        // Row 0: Sticky-style header row
-        TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
+        TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(plan.HeaderHeight) });
 
         var cornerHeader = CreateHeaderCell("Time", isToday: false, isFirstCol: true);
         Grid.SetRow(cornerHeader, 0);
@@ -148,14 +238,13 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
             var day = days[i];
             var col = i + 1;
             dayColumnMap[day] = col;
-            var isToday = day == localNow.DayOfWeek;
+            var isToday = _showClockHighlight && day == localNow.DayOfWeek;
             var header = CreateHeaderCell(SlotSelectionMerger.ShortDayName(day), isToday, isFirstCol: false);
             Grid.SetRow(header, 0);
             Grid.SetColumn(header, col);
             TimetableHostGrid.Children.Add(header);
         }
 
-        // Map slot index to visual row index in TimetableHostGrid
         var slotIndexToVisualRow = new Dictionary<int, int>();
 
         for (var r = 0; r < _visibleSlots.Count; r++)
@@ -165,19 +254,24 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
 
             if (slot.IsBreak)
             {
-                TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(22) });
+                var isCurrentBreak = _showClockHighlight && currentSlot is not null && currentSlot.IsBreak && currentSlot.RowOrder == slot.RowOrder;
+                TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(plan.BreakHeight) });
+
                 var breakBorder = new Border
                 {
-                    BorderBrush = ResBrush("RuleBrush"),
-                    BorderThickness = new Thickness(0, 0, 0, 1),
-                    Background = ResBrush("BreakRowBrush"),
-                    Padding = new Thickness(8, 2, 8, 2)
+                    BorderBrush = isCurrentBreak ? ResBrush("AccentBrush") : ResBrush("RuleBrush"),
+                    BorderThickness = isCurrentBreak ? new Thickness(3, 1, 0, 1) : new Thickness(0, 0, 0, 1),
+                    Background = isCurrentBreak ? ResBrush("ActiveSlotBrush") : ResBrush("BreakRowBrush"),
+                    Padding = new Thickness(6, 0, 6, 0)
                 };
                 var breakText = new TextBlock
                 {
-                    Text = $"{slot.Label}  ·  {slot.TimeRangeText}",
-                    FontSize = 10.5,
-                    Foreground = ResBrush("InkMutedBrush"),
+                    Text = isCurrentBreak
+                        ? $"Now · {slot.Label}  ·  {slot.TimeRangeText}"
+                        : $"{slot.Label}  ·  {slot.TimeRangeText}",
+                    FontSize = Math.Max(9.5, plan.TitleFontSize - 0.5),
+                    FontWeight = isCurrentBreak ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = isCurrentBreak ? ResBrush("InkPrimaryBrush") : ResBrush("InkMutedBrush"),
                     HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -190,79 +284,28 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
                 continue;
             }
 
-            TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
+            TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(plan.SlotHeight) });
             var slotIdx = slot.SlotIndex!.Value;
             slotIndexToVisualRow[slotIdx] = gridRow;
-            var isCurrentSlot = currentSlot is not null && !currentSlot.IsBreak && currentSlot.SlotIndex == slotIdx;
+            var isCurrentSlot = _showClockHighlight && currentSlot is not null && !currentSlot.IsBreak && currentSlot.SlotIndex == slotIdx;
 
-            // Left time cell
-            var timeBorder = new Border
-            {
-                Background = isCurrentSlot ? ResBrush("ActiveSlotBrush") : ResBrush("SurfaceAltBrush"),
-                BorderBrush = ResBrush("RuleBrush"),
-                BorderThickness = new Thickness(0, 0, 1, 1),
-                Padding = new Thickness(isCurrentSlot ? 3 : 6, 2, 5, 2)
-            };
-
-            var timeGrid = new Grid();
-            if (isCurrentSlot)
-            {
-                timeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
-                timeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var rail = new Border { Background = ResBrush("AccentBrush"), Margin = new Thickness(0, 1, 0, 1) };
-                Grid.SetColumn(rail, 0);
-                timeGrid.Children.Add(rail);
-            }
-            else
-            {
-                timeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            }
-
-            var timeStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(isCurrentSlot ? 4 : 0, 0, 0, 0) };
-            var labelTb = new TextBlock
-            {
-                Text = slot.Label,
-                FontSize = 11,
-                FontWeight = isCurrentSlot ? FontWeights.Bold : FontWeights.SemiBold,
-                Foreground = ResBrush("InkPrimaryBrush")
-            };
-            Typography.SetNumeralAlignment(labelTb, FontNumeralAlignment.Tabular);
-            var rangeTb = new TextBlock
-            {
-                Text = slot.CompactRangeText,
-                FontSize = 9.5,
-                Foreground = ResBrush("InkMutedBrush")
-            };
-            Typography.SetNumeralAlignment(rangeTb, FontNumeralAlignment.Tabular);
-            timeStack.Children.Add(labelTb);
-            timeStack.Children.Add(rangeTb);
-            Grid.SetColumn(timeStack, isCurrentSlot ? 1 : 0);
-            timeGrid.Children.Add(timeStack);
-            timeBorder.Child = timeGrid;
-
+            var timeBorder = BuildTimeRailCell(slot, isCurrentSlot, plan, isCompactAgenda: false);
             Grid.SetRow(timeBorder, gridRow);
             Grid.SetColumn(timeBorder, 0);
             TimetableHostGrid.Children.Add(timeBorder);
 
-            // Empty selectable cells per day
             foreach (var day in days)
             {
                 var col = dayColumnMap[day];
                 var coord = new CellCoord(day, slotIdx);
-                var isToday = day == localNow.DayOfWeek;
-
-                var cellBg = isCurrentSlot && isToday
-                    ? ResBrush("ActiveSlotBrush")
-                    : isToday
-                        ? ResBrush("TodayColumnBrush")
-                        : ResBrush("SurfaceBrush");
+                var isToday = _showClockHighlight && day == localNow.DayOfWeek;
 
                 var cellBorder = new Border
                 {
-                    Background = cellBg,
+                    Background = GetEmptyCellBackground(isCurrentSlot, isToday),
                     Tag = coord,
-                    BorderBrush = ResBrush("RuleBrush"),
-                    BorderThickness = new Thickness(0, 0, 1, 1),
+                    BorderBrush = isCurrentSlot ? ResBrush("AccentBrush") : ResBrush("RuleBrush"),
+                    BorderThickness = isCurrentSlot ? new Thickness(0, 1, 1, 1) : new Thickness(0, 0, 1, 1),
                     Cursor = System.Windows.Input.Cursors.Cross,
                     SnapsToDevicePixels = true
                 };
@@ -279,24 +322,35 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
             }
         }
 
-        // Place schedule entries spanning contiguous visible rows
+        // Filled blocks spanning contiguous visible rows
         foreach (var entry in _entries)
         {
             if (!dayColumnMap.TryGetValue(entry.DayOfWeek, out var col)) continue;
 
-            var spannedRows = Enumerable.Range(entry.StartSlotIndex, Math.Max(1, entry.EndSlotIndex - entry.StartSlotIndex + 1))
+            var spannedSlotIndices = Enumerable.Range(entry.StartSlotIndex, Math.Max(1, entry.EndSlotIndex - entry.StartSlotIndex + 1))
                 .Where(idx => slotIndexToVisualRow.ContainsKey(idx))
+                .ToList();
+
+            var spannedRows = spannedSlotIndices
                 .Select(idx => slotIndexToVisualRow[idx])
                 .OrderBy(r => r)
                 .ToList();
 
             if (spannedRows.Count == 0) continue;
 
-            // Split cleanly if a break row sits in between
-            var rowGroups = SplitContiguousRows(spannedRows);
-            foreach (var group in rowGroups)
+            var coversCurrentRow = _showClockHighlight && _currentSlotIndex.HasValue &&
+                                   _currentSlotIndex.Value >= entry.StartSlotIndex &&
+                                   _currentSlotIndex.Value <= entry.EndSlotIndex;
+
+            foreach (var group in SplitContiguousRows(spannedRows))
             {
-                var block = CreateEntryBlock(entry, group.Count, isCompactAgenda: false, isHighlighted: entry.Id == _highlightedEntryId);
+                var block = CreateEntryBlock(
+                    entry,
+                    group.Count,
+                    plan,
+                    isCompactAgenda: false,
+                    isHighlighted: entry.Id == _highlightedEntryId,
+                    coversCurrentHourRow: coversCurrentRow);
                 Grid.SetRow(block, group[0]);
                 Grid.SetRowSpan(block, group.Count);
                 Grid.SetColumn(block, col);
@@ -306,13 +360,13 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
         }
     }
 
-    private void BuildTodayAgenda(DateTime localNow, TimeSlotDefinition? currentSlot)
+    private void BuildTodayAgenda(TimetableLayoutPlan plan, DateTime localNow, TimeSlotDefinition? currentSlot)
     {
-        TimetableHostGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
-        TimetableHostGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 180 });
+        TimetableHostGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+        TimetableHostGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 140 });
 
         var dayEntries = _entries.Where(e => e.DayOfWeek == _focusedDay).ToList();
-        var isActualToday = _focusedDay == localNow.DayOfWeek;
+        var isActualToday = _showClockHighlight && _focusedDay == localNow.DayOfWeek;
         var slotIndexToVisualRow = new Dictionary<int, int>();
 
         for (var r = 0; r < _visibleSlots.Count; r++)
@@ -320,19 +374,23 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
             var slot = _visibleSlots[r];
             if (slot.IsBreak)
             {
-                TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
+                var isCurrentBreak = isActualToday && currentSlot is not null && currentSlot.IsBreak && currentSlot.RowOrder == slot.RowOrder;
+                TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(plan.BreakHeight) });
                 var breakBorder = new Border
                 {
-                    Background = ResBrush("BreakRowBrush"),
-                    BorderBrush = ResBrush("RuleBrush"),
-                    BorderThickness = new Thickness(0, 0, 0, 1),
-                    Padding = new Thickness(8, 2, 8, 2)
+                    Background = isCurrentBreak ? ResBrush("ActiveSlotBrush") : ResBrush("BreakRowBrush"),
+                    BorderBrush = isCurrentBreak ? ResBrush("AccentBrush") : ResBrush("RuleBrush"),
+                    BorderThickness = isCurrentBreak ? new Thickness(3, 1, 0, 1) : new Thickness(0, 0, 0, 1),
+                    Padding = new Thickness(8, 1, 8, 1)
                 };
                 var bt = new TextBlock
                 {
-                    Text = $"{slot.Label}  ·  {slot.TimeRangeText}",
-                    FontSize = 11,
-                    Foreground = ResBrush("InkMutedBrush"),
+                    Text = isCurrentBreak
+                        ? $"Now · {slot.Label}  ·  {slot.TimeRangeText}"
+                        : $"{slot.Label}  ·  {slot.TimeRangeText}",
+                    FontSize = 10.5,
+                    FontWeight = isCurrentBreak ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = isCurrentBreak ? ResBrush("InkPrimaryBrush") : ResBrush("InkMutedBrush"),
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Typography.SetNumeralAlignment(bt, FontNumeralAlignment.Tabular);
@@ -344,39 +402,12 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
                 continue;
             }
 
-            TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40) });
+            TimetableHostGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Math.Max(26, plan.SlotHeight)) });
             var slotIdx = slot.SlotIndex!.Value;
             slotIndexToVisualRow[slotIdx] = r;
-            var isCurrentSlot = isActualToday && currentSlot is not null && !currentSlot.IsBreak && currentSlot.SlotIndex == slotIdx;
+            var isCurrentSlot = _showClockHighlight && currentSlot is not null && !currentSlot.IsBreak && currentSlot.SlotIndex == slotIdx;
 
-            var timeBorder = new Border
-            {
-                Background = isCurrentSlot ? ResBrush("ActiveSlotBrush") : ResBrush("SurfaceAltBrush"),
-                BorderBrush = ResBrush("RuleBrush"),
-                BorderThickness = new Thickness(0, 0, 1, 1),
-                Padding = new Thickness(isCurrentSlot ? 3 : 7, 3, 6, 3)
-            };
-
-            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var ltb = new TextBlock
-            {
-                Text = $"Slot {slot.Label}",
-                FontSize = 11,
-                FontWeight = isCurrentSlot ? FontWeights.Bold : FontWeights.SemiBold,
-                Foreground = ResBrush("InkPrimaryBrush")
-            };
-            Typography.SetNumeralAlignment(ltb, FontNumeralAlignment.Tabular);
-            var rtb = new TextBlock
-            {
-                Text = slot.TimeRangeText,
-                FontSize = 10,
-                Foreground = ResBrush("InkMutedBrush")
-            };
-            Typography.SetNumeralAlignment(rtb, FontNumeralAlignment.Tabular);
-            stack.Children.Add(ltb);
-            stack.Children.Add(rtb);
-            timeBorder.Child = stack;
-
+            var timeBorder = BuildTimeRailCell(slot, isCurrentSlot, plan, isCompactAgenda: true);
             Grid.SetRow(timeBorder, r);
             Grid.SetColumn(timeBorder, 0);
             TimetableHostGrid.Children.Add(timeBorder);
@@ -384,10 +415,10 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
             var coord = new CellCoord(_focusedDay, slotIdx);
             var cellBorder = new Border
             {
-                Background = isCurrentSlot ? ResBrush("ActiveSlotBrush") : ResBrush("SurfaceBrush"),
+                Background = GetEmptyCellBackground(isCurrentSlot, isToday: false),
                 Tag = coord,
-                BorderBrush = ResBrush("RuleBrush"),
-                BorderThickness = new Thickness(0, 0, 0, 1),
+                BorderBrush = isCurrentSlot ? ResBrush("AccentBrush") : ResBrush("RuleBrush"),
+                BorderThickness = isCurrentSlot ? new Thickness(0, 1, 0, 1) : new Thickness(0, 0, 0, 1),
                 Cursor = System.Windows.Input.Cursors.Cross
             };
             cellBorder.MouseLeftButtonDown += EmptyCell_MouseLeftButtonDown;
@@ -411,9 +442,19 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
 
             if (spannedRows.Count == 0) continue;
 
+            var coversCurrentRow = _showClockHighlight && _currentSlotIndex.HasValue &&
+                                   _currentSlotIndex.Value >= entry.StartSlotIndex &&
+                                   _currentSlotIndex.Value <= entry.EndSlotIndex;
+
             foreach (var group in SplitContiguousRows(spannedRows))
             {
-                var block = CreateEntryBlock(entry, group.Count, isCompactAgenda: true, isHighlighted: entry.Id == _highlightedEntryId);
+                var block = CreateEntryBlock(
+                    entry,
+                    group.Count,
+                    plan,
+                    isCompactAgenda: true,
+                    isHighlighted: entry.Id == _highlightedEntryId,
+                    coversCurrentHourRow: coversCurrentRow);
                 Grid.SetRow(block, group[0]);
                 Grid.SetRowSpan(block, group.Count);
                 Grid.SetColumn(block, 1);
@@ -423,6 +464,54 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
         }
     }
 
+    private Border BuildTimeRailCell(TimeSlotDefinition slot, bool isCurrentSlot, TimetableLayoutPlan plan, bool isCompactAgenda)
+    {
+        var timeBorder = new Border
+        {
+            Background = isCurrentSlot ? ResBrush("ActiveSlotBrush") : ResBrush("SurfaceAltBrush"),
+            BorderBrush = isCurrentSlot ? ResBrush("AccentBrush") : ResBrush("RuleBrush"),
+            BorderThickness = isCurrentSlot ? new Thickness(3, 1, 1, 1) : new Thickness(0, 0, 1, 1),
+            Padding = new Thickness(isCurrentSlot ? 3 : 5, 1, 4, 1)
+        };
+
+        if (plan.ShowSingleLineTimeLabel && !isCompactAgenda)
+        {
+            var single = new TextBlock
+            {
+                Text = $"{slot.Label} {slot.StartTime:HH\\:mm}",
+                FontSize = 9.5,
+                FontWeight = isCurrentSlot ? FontWeights.Bold : FontWeights.SemiBold,
+                Foreground = ResBrush("InkPrimaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Typography.SetNumeralAlignment(single, FontNumeralAlignment.Tabular);
+            timeBorder.Child = single;
+            timeBorder.ToolTip = $"Slot {slot.Label}: {slot.TimeRangeText}";
+            return timeBorder;
+        }
+
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var labelTb = new TextBlock
+        {
+            Text = isCompactAgenda ? $"Slot {slot.Label}" : slot.Label,
+            FontSize = isCompactAgenda ? 10.5 : 10,
+            FontWeight = isCurrentSlot ? FontWeights.Bold : FontWeights.SemiBold,
+            Foreground = ResBrush("InkPrimaryBrush")
+        };
+        Typography.SetNumeralAlignment(labelTb, FontNumeralAlignment.Tabular);
+        var rangeTb = new TextBlock
+        {
+            Text = slot.CompactRangeText,
+            FontSize = isCompactAgenda ? 9.5 : 9,
+            Foreground = ResBrush("InkMutedBrush")
+        };
+        Typography.SetNumeralAlignment(rangeTb, FontNumeralAlignment.Tabular);
+        stack.Children.Add(labelTb);
+        stack.Children.Add(rangeTb);
+        timeBorder.Child = stack;
+        return timeBorder;
+    }
+
     private Border CreateHeaderCell(string text, bool isToday, bool isFirstCol)
     {
         var border = new Border
@@ -430,14 +519,14 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
             Background = isToday ? ResBrush("SelectionBrush") : ResBrush("ChromeBrush"),
             BorderBrush = isToday ? ResBrush("AccentBrush") : ResBrush("BevelDarkBrush"),
             BorderThickness = isToday
-                ? new Thickness(0, 0, isFirstCol ? 1 : 1, 2)
+                ? new Thickness(0, 0, 1, 2)
                 : new Thickness(0, 0, 1, 1),
-            Padding = new Thickness(6, 3, 6, 3)
+            Padding = new Thickness(5, 2, 5, 2)
         };
         border.Child = new TextBlock
         {
             Text = text,
-            FontSize = 11.5,
+            FontSize = 11,
             FontWeight = isToday ? FontWeights.Bold : FontWeights.SemiBold,
             Foreground = ResBrush("InkPrimaryBrush"),
             HorizontalAlignment = isFirstCol ? System.Windows.HorizontalAlignment.Left : System.Windows.HorizontalAlignment.Center,
@@ -446,97 +535,112 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
         return border;
     }
 
-    private Border CreateEntryBlock(ScheduleEntry entry, int rowSpan, bool isCompactAgenda, bool isHighlighted)
+    private Border CreateEntryBlock(
+        ScheduleEntry entry,
+        int rowSpan,
+        TimetableLayoutPlan plan,
+        bool isCompactAgenda,
+        bool isHighlighted,
+        bool coversCurrentHourRow)
     {
-        var colorHex = !string.IsNullOrWhiteSpace(entry.ColorOverride)
-            ? entry.ColorOverride
-            : _categories.TryGetValue(entry.CategoryKey, out var cat)
-                ? cat.ColorHex
-                : "#5C5347";
+        var swatch = _resolvedColors.TryGetValue(entry.Id, out var resolved)
+            ? resolved
+            : BlockColorPalette.Swatches[0];
 
-        var railColor = ThemeManager.ParseColor(colorHex, "#5C5347");
-        var tintColor = System.Windows.Media.Color.FromArgb(isHighlighted ? (byte)54 : (byte)32, railColor.R, railColor.G, railColor.B);
-        var tintBrush = new SolidColorBrush(tintColor);
-        tintBrush.Freeze();
-        var railBrush = new SolidColorBrush(railColor);
-        railBrush.Freeze();
+        var fillBrush = ThemeManager.CreateBrushFromHex(swatch.FillHex);
+        var fgBrush = ThemeManager.CreateBrushFromHex(swatch.TextHex, BlockColorPalette.DefaultTextOnDark);
+        var subFgBrush = new SolidColorBrush(ThemeManager.ParseColor(swatch.TextHex, BlockColorPalette.DefaultTextOnDark))
+        {
+            Opacity = 0.88
+        };
+        subFgBrush.Freeze();
+
+        var isMerged = rowSpan > 1;
+        var hasBorderHighlight = isHighlighted || coversCurrentHourRow;
 
         var outer = new Border
         {
-            Margin = new Thickness(2, 1, 3, 2),
-            Background = tintBrush,
-            BorderBrush = isHighlighted ? ResBrush("AccentBrush") : ResBrush("RuleBrush"),
-            BorderThickness = new Thickness(isHighlighted ? 2 : 1),
+            Margin = new Thickness(0, 0, 1, 1),
+            Background = fillBrush,
+            BorderBrush = hasBorderHighlight ? ResBrush("BevelLightBrush") : fillBrush,
+            BorderThickness = new Thickness(hasBorderHighlight ? 2 : 0),
             Cursor = System.Windows.Input.Cursors.Hand,
-            ToolTip = BuildEntryTooltip(entry)
+            ToolTip = BuildEntryTooltip(entry, swatch)
         };
 
-        var inner = new Grid();
-        inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
-        inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var root = new Grid();
 
-        var rail = new Border { Background = railBrush };
-        Grid.SetColumn(rail, 0);
-        inner.Children.Add(rail);
-
-        var content = new StackPanel
-        {
-            Margin = new Thickness(6, rowSpan > 1 || isCompactAgenda ? 4 : 2, 5, 2),
-            VerticalAlignment = VerticalAlignment.Top
-        };
-
-        var titleRow = new DockPanel();
+        // Optional linked-task badge pinned cleanly to top-right so merged titles stay dead-center
         if (_linkedTaskCounts.TryGetValue(entry.Id, out var taskCount) && taskCount > 0)
         {
             var badge = new Border
             {
-                Background = railBrush,
+                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(65, 0, 0, 0)),
                 Padding = new Thickness(4, 0, 4, 0),
-                Margin = new Thickness(4, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(0, 2, 3, 0),
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top
             };
             var bText = new TextBlock
             {
                 Text = taskCount.ToString(),
                 FontSize = 9.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = ResBrush("AccentTextBrush")
+                Foreground = fgBrush
             };
             Typography.SetNumeralAlignment(bText, FontNumeralAlignment.Tabular);
             badge.Child = bText;
-            DockPanel.SetDock(badge, Dock.Right);
-            titleRow.Children.Add(badge);
+            System.Windows.Controls.Panel.SetZIndex(badge, 2);
+            root.Children.Add(badge);
         }
 
-        titleRow.Children.Add(new TextBlock
+        var content = new StackPanel
+        {
+            Margin = isMerged
+                ? new Thickness(6, 3, 6, 3)
+                : new Thickness(5, 1, 5, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = isMerged
+                ? System.Windows.HorizontalAlignment.Center
+                : System.Windows.HorizontalAlignment.Stretch
+        };
+
+        var titleTb = new TextBlock
         {
             Text = entry.Title,
-            FontSize = isCompactAgenda ? 12 : 11,
+            FontSize = isCompactAgenda ? Math.Max(11, plan.TitleFontSize + 0.5) : plan.TitleFontSize,
             FontWeight = FontWeights.SemiBold,
-            Foreground = ResBrush("InkPrimaryBrush"),
+            Foreground = fgBrush,
+            TextAlignment = isMerged ? TextAlignment.Center : TextAlignment.Left,
+            TextWrapping = isMerged ? TextWrapping.Wrap : TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        content.Children.Add(titleRow);
+        };
+        content.Children.Add(titleTb);
 
-        var metaParts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(entry.Location)) metaParts.Add(entry.Location);
-        if ((rowSpan > 1 || isCompactAgenda) && !string.IsNullOrWhiteSpace(entry.Subtitle)) metaParts.Add(entry.Subtitle);
-
-        if (metaParts.Count > 0)
+        var showMeta = isMerged || isCompactAgenda || plan.ShowSingleRowMeta;
+        if (showMeta)
         {
-            content.Children.Add(new TextBlock
+            var metaParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(entry.Location)) metaParts.Add(entry.Location);
+            if ((isMerged || isCompactAgenda) && !string.IsNullOrWhiteSpace(entry.Subtitle)) metaParts.Add(entry.Subtitle);
+
+            if (metaParts.Count > 0)
             {
-                Text = string.Join(" · ", metaParts),
-                FontSize = 10,
-                Foreground = ResBrush("InkMutedBrush"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 1, 0, 0)
-            });
+                content.Children.Add(new TextBlock
+                {
+                    Text = string.Join(" · ", metaParts),
+                    FontSize = Math.Max(8.8, plan.TitleFontSize - 1.4),
+                    Foreground = subFgBrush,
+                    TextAlignment = isMerged ? TextAlignment.Center : TextAlignment.Left,
+                    TextWrapping = isMerged ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 1, 0, 0)
+                });
+            }
         }
 
-        Grid.SetColumn(content, 1);
-        inner.Children.Add(content);
-        outer.Child = inner;
+        root.Children.Add(content);
+        outer.Child = root;
 
         outer.MouseLeftButtonUp += (_, e) =>
         {
@@ -563,7 +667,7 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
         return outer;
     }
 
-    private string BuildEntryTooltip(ScheduleEntry entry)
+    private string BuildEntryTooltip(ScheduleEntry entry, BlockSwatch swatch)
     {
         var span = new MergedSlotSpan(entry.DayOfWeek, entry.StartSlotIndex, entry.EndSlotIndex);
         var lines = new List<string>
@@ -573,7 +677,8 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
         };
         if (!string.IsNullOrWhiteSpace(entry.Location)) lines.Add($"Location: {entry.Location}");
         if (!string.IsNullOrWhiteSpace(entry.Subtitle)) lines.Add(entry.Subtitle);
-        if (_categories.TryGetValue(entry.CategoryKey, out var cat)) lines.Add($"Category: {cat.Name}");
+        if (_categories.TryGetValue(entry.CategoryKey, out var cat)) lines.Add($"Group: {cat.Name}");
+        lines.Add($"Color: {swatch.Name}");
         return string.Join(Environment.NewLine, lines);
     }
 
@@ -682,7 +787,7 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
 
     private void SelectRectRange(CellCoord a, CellCoord b)
     {
-        var days = _board?.ActiveDays.Distinct().OrderBy(SlotSelectionMerger.DaySortOrder).ToList() ?? [a.Day];
+        var days = _board is not null ? GetOrderedActiveDays(_board) : [a.Day];
         var d1 = days.IndexOf(a.Day);
         var d2 = days.IndexOf(b.Day);
         if (d1 < 0) d1 = 0;
@@ -726,11 +831,16 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
             {
                 border.Background = ResBrush("CellSelectionBrush");
                 border.BorderBrush = ResBrush("AccentBrush");
+                border.BorderThickness = new Thickness(1);
             }
             else
             {
+                var isCurrentSlot = _showClockHighlight && _currentSlotIndex.HasValue && coord.SlotIndex == _currentSlotIndex.Value;
                 RestoreCellBackground(coord);
-                border.BorderBrush = ResBrush("RuleBrush");
+                border.BorderBrush = isCurrentSlot ? ResBrush("AccentBrush") : ResBrush("RuleBrush");
+                border.BorderThickness = isCurrentSlot
+                    ? (_effectiveTodayMode ? new Thickness(0, 1, 0, 1) : new Thickness(0, 1, 1, 1))
+                    : (_effectiveTodayMode ? new Thickness(0, 0, 0, 1) : new Thickness(0, 0, 1, 1));
             }
         }
     }
@@ -738,10 +848,17 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
     private void RestoreCellBackground(CellCoord coord)
     {
         if (!_cellBorders.TryGetValue(coord, out var border)) return;
-        var isToday = coord.Day == DateTime.Now.DayOfWeek;
-        border.Background = isToday && !_isTodayMode
-            ? ResBrush("TodayColumnBrush")
-            : ResBrush("SurfaceBrush");
+        var isCurrentSlot = _showClockHighlight && _currentSlotIndex.HasValue && coord.SlotIndex == _currentSlotIndex.Value;
+        var isToday = _showClockHighlight && !_effectiveTodayMode && coord.Day == _lastLocalNow.DayOfWeek;
+        border.Background = GetEmptyCellBackground(isCurrentSlot, isToday);
+    }
+
+    private static System.Windows.Media.Brush GetEmptyCellBackground(bool isCurrentSlot, bool isToday)
+    {
+        if (isCurrentSlot && isToday) return ResBrush("SelectionBrush");
+        if (isCurrentSlot) return ResBrush("ActiveSlotBrush");
+        if (isToday) return ResBrush("TodayColumnBrush");
+        return ResBrush("SurfaceBrush");
     }
 
     private void UpdateFooterHints()
@@ -754,36 +871,56 @@ public partial class TimetableGridControl : System.Windows.Controls.UserControl
                 : $"{_selectedCells.Count} cell(s) selected → {spans.Count} merged block(s)";
             SelectionBar.Visibility = Visibility.Visible;
             EmptyHintText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SelectionBar.Visibility = Visibility.Collapsed;
+
+        if (_entries.Count == 0)
+        {
+            EmptyHintText.Text = "Click or drag across empty cells to add a block. Ctrl+click picks multiple cells to fill together.";
+            EmptyHintText.Visibility = Visibility.Visible;
+        }
+        else if (_lastLayoutPlan is not null && !_userTodayMode && _lastLayoutPlan.UseTodayCompactMode)
+        {
+            EmptyHintText.Text = "Compact Today view to keep text readable · widen window for full week.";
+            EmptyHintText.Visibility = Visibility.Visible;
+        }
+        else if (_lastLayoutPlan is not null && _lastLayoutPlan.AutoTrimmedToFilled)
+        {
+            EmptyHintText.Text = "Showing filled slots to keep text readable · expand window height for full timetable.";
+            EmptyHintText.Visibility = Visibility.Visible;
         }
         else
         {
-            SelectionBar.Visibility = Visibility.Collapsed;
-            EmptyHintText.Visibility = _entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyHintText.Visibility = Visibility.Collapsed;
         }
     }
 
     private void PrevDay_Click(object sender, RoutedEventArgs e)
     {
         _focusedDay = (DayOfWeek)(((int)_focusedDay + 6) % 7);
-        RefreshTodayOnly();
+        RebuildLayout();
     }
 
     private void NextDay_Click(object sender, RoutedEventArgs e)
     {
         _focusedDay = (DayOfWeek)(((int)_focusedDay + 1) % 7);
-        RefreshTodayOnly();
+        RebuildLayout();
     }
 
     private void GoToday_Click(object sender, RoutedEventArgs e)
     {
         _focusedDay = DateTime.Now.DayOfWeek;
-        RefreshTodayOnly();
+        RebuildLayout();
     }
 
-    private void RefreshTodayOnly()
+    private static List<DayOfWeek> GetOrderedActiveDays(ScheduleBoard board)
     {
-        if (_board is null) return;
-        Render(_board, _allSlots, _entries, _categories.Values.ToList(), _linkedTaskCounts, _isTodayMode, DateTime.Now);
+        var days = board.ActiveDays.Distinct().OrderBy(SlotSelectionMerger.DaySortOrder).ToList();
+        return days.Count > 0
+            ? days
+            : [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday];
     }
 
     private static List<List<int>> SplitContiguousRows(List<int> sortedRows)

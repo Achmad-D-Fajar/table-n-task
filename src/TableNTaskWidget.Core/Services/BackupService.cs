@@ -14,6 +14,7 @@ public sealed class BackupSnapshot
     public List<ScheduleBoardBackup> Boards { get; set; } = [];
     public List<ScheduleEntry> Entries { get; set; } = [];
     public List<TaskItem> Tasks { get; set; } = [];
+    public List<ScheduledBoardUpdate> ScheduledUpdates { get; set; } = [];
 }
 
 public sealed class ScheduleBoardBackup
@@ -51,7 +52,8 @@ public static class BackupService
             CustomPresets = repo.GetCustomPresets(),
             Boards = boards,
             Entries = repo.GetAllEntries(),
-            Tasks = repo.GetAllTasks()
+            Tasks = repo.GetAllTasks(),
+            ScheduledUpdates = repo.GetScheduledUpdates(includeApplied: true)
         };
 
         return JsonSerializer.Serialize(snapshot, JsonOptions);
@@ -114,6 +116,14 @@ public static class BackupService
         foreach (var task in snapshot.Tasks)
         {
             repo.UpsertTask(task);
+        }
+
+        foreach (var update in snapshot.ScheduledUpdates)
+        {
+            if (repo.GetBoard(update.BoardId) is not null)
+            {
+                repo.UpsertScheduledUpdate(update);
+            }
         }
 
         repo.EnsureSeeded();

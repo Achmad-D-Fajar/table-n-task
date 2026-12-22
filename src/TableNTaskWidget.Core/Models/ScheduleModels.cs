@@ -87,3 +87,26 @@ public sealed class SchedulePresetDefinition
     public bool IsBuiltIn { get; set; }
     public List<TimeSlotDefinition> Slots { get; set; } = [];
 }
+
+public sealed class ScheduledBoardUpdate
+{
+    public string Id { get; set; } = string.Empty;
+    public string BoardId { get; set; } = string.Empty;
+    public DateOnly EffectiveDate { get; set; }
+    public string Label { get; set; } = string.Empty;
+    public string PresetKey { get; set; } = string.Empty;
+    public List<DayOfWeek> ActiveDays { get; set; } =
+    [
+        DayOfWeek.Monday,
+        DayOfWeek.Tuesday,
+        DayOfWeek.Wednesday,
+        DayOfWeek.Thursday,
+        DayOfWeek.Friday
+    ];
+    public List<TimeSlotDefinition> Slots { get; set; } = [];
+    public bool ReplaceEntries { get; set; }
+    public List<ScheduleEntry> Entries { get; set; } = [];
+    public bool IsApplied { get; set; }
+    public DateTime? AppliedAtUtc { get; set; }
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}

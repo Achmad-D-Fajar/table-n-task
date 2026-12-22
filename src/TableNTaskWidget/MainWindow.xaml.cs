@@ -30,7 +30,11 @@ public partial class MainWindow : Window
         {
             Interval = TimeSpan.FromMinutes(1)
         };
-        _clockTimer.Tick += (_, _) => RefreshAll();
+        _clockTimer.Tick += (_, _) =>
+        {
+            ApplyDueScheduledUpdates();
+            RefreshAll();
+        };
 
         // Restore window state
         var cfg = _app.Config;
@@ -65,6 +69,7 @@ public partial class MainWindow : Window
 
         Loaded += (_, _) =>
         {
+            ApplyDueScheduledUpdates();
             UpdateChromeToggles();
             LoadBoardsAndSelectActive();
             RefreshAll();
@@ -219,9 +224,13 @@ public partial class MainWindow : Window
         TimetableControl.Render(_activeBoard, slots, entries, categories, linkedCounts, _isTodayMode, now);
         TaskPanel.Render(tasks, categories, taskTypes, allEntries, now);
 
-        UmRegButton.IsChecked = string.Equals(_activeBoard.ActivePresetKey, SchedulePresets.UmRegulerKey, StringComparison.OrdinalIgnoreCase);
-        UmPuasaButton.IsChecked = string.Equals(_activeBoard.ActivePresetKey, SchedulePresets.UmPuasaKey, StringComparison.OrdinalIgnoreCase);
+        var activePreset = _app.Repository.GetAllPresets()
+            .FirstOrDefault(p => string.Equals(p.Key, _activeBoard.ActivePresetKey, StringComparison.OrdinalIgnoreCase));
+        PresetButtonText.Text = activePreset?.Name ?? "Presets";
         TrimToggleButton.IsChecked = _activeBoard.HideUnusedEdgeSlots;
+
+        var pendingUpdates = _app.Repository.GetScheduledUpdates(_activeBoard.Id, includeApplied: false).Count;
+        ScheduleUpdateButtonText.Text = pendingUpdates > 0 ? $"Schedule ({pendingUpdates})" : "Schedule";
 
         RefreshStatusBar(now, slots, entries, tasks);
     }
@@ -302,7 +311,8 @@ public partial class MainWindow : Window
 
         var categories = _app.Repository.GetCategories();
         var slots = _app.Repository.GetBoardTimeSlots(_activeBoard.Id);
-        var dlg = new BlockEditorWindow(categories, slots, _activeBoard.ActiveDays, existingEntry: null, selectedSpans: spans)
+        var neighbors = TimetableControl.GetNeighborColorsForSpans(spans);
+        var dlg = new BlockEditorWindow(categories, slots, _activeBoard.ActiveDays, existingEntry: null, selectedSpans: spans, neighborColors: neighbors)
         {
             Owner = this
         };
@@ -324,7 +334,8 @@ public partial class MainWindow : Window
         if (_activeBoard is null) return;
         var categories = _app.Repository.GetCategories();
         var slots = _app.Repository.GetBoardTimeSlots(_activeBoard.Id);
-        var dlg = new BlockEditorWindow(categories, slots, _activeBoard.ActiveDays, existingEntry: entry)
+        var neighbors = TimetableControl.GetNeighborColorsForEntry(entry);
+        var dlg = new BlockEditorWindow(categories, slots, _activeBoard.ActiveDays, existingEntry: entry, neighborColors: neighbors)
         {
             Owner = this
         };
@@ -467,11 +478,41 @@ public partial class MainWindow : Window
         RefreshAll();
     }
 
-    private void UmRegButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPresetQuick(SchedulePresets.UmRegulerKey);
+    private void ApplyDueScheduledUpdates()
+    {
+        try
+        {
+            var applied = ScheduledUpdateEngine.ApplyDueUpdates(_app.Repository, DateOnly.FromDateTime(DateTime.Now));
+            if (applied.Count == 0) return;
 
-    private void UmPuasaButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPresetQuick(SchedulePresets.UmPuasaKey);
+            if (_app.Config.NotificationsEnabled && !_app.Config.QuietMode)
+            {
+                foreach (var u in applied)
+                {
+                    var boardName = _app.Repository.GetBoard(u.BoardId)?.Name ?? "Schedule";
+                    _app.NotificationService.ShowScheduleUpdateAppliedToast(boardName, u.Label);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _app.LogError("MainWindow.ApplyDueScheduledUpdates", ex);
+        }
+    }
+
+    private void ScheduleUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeBoard is null) return;
+        var dlg = new ScheduledUpdateWindow(_app.Repository, _activeBoard)
+        {
+            Owner = this
+        };
+        dlg.ShowDialog();
+        if (dlg.ChangesSaved)
+        {
+            RefreshAll();
+        }
+    }
 
     private void PresetsMenuButton_Click(object sender, RoutedEventArgs e)
     {

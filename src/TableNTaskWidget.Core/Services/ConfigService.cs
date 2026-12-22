@@ -30,6 +30,8 @@ public sealed class ConfigService
         SeedThemeIfMissing(CreateWarmWin95Theme());
         SeedThemeIfMissing(CreateClassicWin95Theme());
         SeedThemeIfMissing(CreateAmberCrtTheme());
+        SeedThemeIfMissing(CreateThrowbackRybAeroTheme());
+        SeedThemeIfMissing(CreateThrowbackRybContrastTheme());
     }
 
     public AppConfig LoadConfig()
@@ -226,5 +228,73 @@ public sealed class ConfigService
         CellSelectionBg = "#4A3518",
         UiFontFamily = "Consolas",
         MonoFontFamily = "Consolas"
+    };
+
+    public static RetroThemeConfig CreateThrowbackRybAeroTheme() => new()
+    {
+        Name = "throwback-ryb-aero",
+        DisplayName = "Throwback RYB 85 (Aero Dark)",
+        Chrome = "#282A30",
+        Surface = "#1E1F24",
+        SurfaceAlt = "#23252C",
+        Rule = "#3F424B",
+        TitleBarStart = "#C8123B",
+        TitleBarEnd = "#A50E32",
+        TitleBarText = "#F4F2E8",
+        InkPrimary = "#F4F2E8",
+        InkMuted = "#A9B0C0",
+        BevelLight = "#525662",
+        BevelDark = "#3F424B",
+        BevelOuterDark = "#121318",
+        Accent = "#FFD447",
+        AccentText = "#121318",
+        SelectionBg = "#0031A7",
+        HoverBg = "#2E3446",
+        FocusRing = "#00B0EC",
+        WarningSurface = "#3B3116",
+        WarningBorder = "#FFD447",
+        TodayColumnBg = "#222633",
+        ActiveSlotBg = "#1C3268",
+        BreakRowBg = "#191A20",
+        OverdueSurface = "#471522",
+        OverdueText = "#FF7A96",
+        CompletedInk = "#7D8496",
+        CellSelectionBg = "#0031A7",
+        UiFontFamily = "Segoe UI",
+        MonoFontFamily = "Cascadia Mono"
+    };
+
+    public static RetroThemeConfig CreateThrowbackRybContrastTheme() => new()
+    {
+        Name = "throwback-ryb-contrast",
+        DisplayName = "Throwback RYB 85 (Flat Contrast)",
+        Chrome = "#0B1B4D",
+        Surface = "#061030",
+        SurfaceAlt = "#112566",
+        Rule = "#2A52C8",
+        TitleBarStart = "#C8123B",
+        TitleBarEnd = "#C8123B",
+        TitleBarText = "#F4F2E8",
+        InkPrimary = "#F4F2E8",
+        InkMuted = "#9EB4E8",
+        BevelLight = "#F5C368",
+        BevelDark = "#2A52C8",
+        BevelOuterDark = "#060A18",
+        Accent = "#F5C368",
+        AccentText = "#061030",
+        SelectionBg = "#0031A7",
+        HoverBg = "#162E75",
+        FocusRing = "#00B0EC",
+        WarningSurface = "#3A2B0E",
+        WarningBorder = "#F5C368",
+        TodayColumnBg = "#0C1D54",
+        ActiveSlotBg = "#142F7E",
+        BreakRowBg = "#09153D",
+        OverdueSurface = "#4A0D20",
+        OverdueText = "#FF7A96",
+        CompletedInk = "#829AD4",
+        CellSelectionBg = "#0031A7",
+        UiFontFamily = "Segoe UI",
+        MonoFontFamily = "Cascadia Mono"
     };
 }

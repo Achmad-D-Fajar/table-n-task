@@ -6,6 +6,8 @@
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
+        FontFamily="{DynamicResource UiFontFamily}"
+        Foreground="{DynamicResource InkPrimaryBrush}"
         Background="{DynamicResource ChromeBrush}">
     <Border BorderThickness="1" BorderBrush="{DynamicResource BevelDarkBrush}" Padding="14">
         <StackPanel>
@@ -26,7 +28,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
                     <TextBlock Text="Category / Group (optional)" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
-                    <ComboBox x:Name="CategoryCombo" Style="{StaticResource RetroComboBox}" />
+                    <ComboBox x:Name="CategoryCombo" Style="{StaticResource RetroComboBox}" SelectionChanged="CategoryCombo_SelectionChanged" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                     <TextBlock Text="Task type" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
@@ -57,8 +59,8 @@
                         Margin="4,0,0,1"
                         Click="ClearDate_Click" />
                 <StackPanel Grid.Column="3">
-                    <TextBlock Text="Time (HH:mm)" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
-                    <TextBox x:Name="DueTimeBox" Style="{StaticResource RetroTextBox}" ToolTip="Optional, e.g. 23:59" />
+                    <TextBlock Text="Time (HHmm)" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
+                    <TextBox x:Name="DueTimeBox" Style="{StaticResource RetroTextBox}" ToolTip="Optional, e.g. 1430 or 14:30" LostFocus="DueTimeBox_LostFocus" />
                 </StackPanel>
                 <StackPanel Grid.Column="5">
                     <TextBlock Text="Priority" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />

@@ -17,7 +17,7 @@
                 Background="{DynamicResource SurfaceAltBrush}"
                 BorderBrush="{DynamicResource RuleBrush}"
                 BorderThickness="1,1,1,0"
-                Padding="6,4">
+                Padding="6,3">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button Style="{StaticResource RetroRowActionButton}"
@@ -55,7 +55,8 @@
         <Border Grid.Row="1" Style="{StaticResource RetroSunkenSurface}">
             <ScrollViewer x:Name="GridScrollViewer"
                           VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          SizeChanged="GridScrollViewer_SizeChanged"
                           Background="{DynamicResource SurfaceBrush}">
                 <Grid x:Name="TimetableHostGrid"
                       Background="{DynamicResource SurfaceBrush}"
@@ -63,7 +64,7 @@
             </ScrollViewer>
         </Border>
 
-        <!-- Multi-cell selection action strip / subtle empty hint -->
+        <!-- Multi-cell selection action strip / subtle adaptive layout hint -->
         <Border x:Name="SelectionBar"
                 Grid.Row="2"
                 Visibility="Collapsed"
@@ -97,8 +98,7 @@
                    Grid.Row="2"
                    Visibility="Collapsed"
                    Margin="2,3,2,0"
-                   FontSize="11"
-                   Foreground="{DynamicResource InkMutedBrush}"
-                   Text="Click or drag across empty cells to add a block. Ctrl+click picks multiple cells to fill together." />
+                   FontSize="10.5"
+                   Foreground="{DynamicResource InkMutedBrush}" />
     </Grid>
 </UserControl>

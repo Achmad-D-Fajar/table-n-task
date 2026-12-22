@@ -13,6 +13,7 @@ public partial class TaskReminderPanel : System.Windows.Controls.UserControl
     private List<TaskItem> _allTasks = [];
     private List<CategoryDefinition> _categories = [];
     private List<TaskTypeDefinition> _taskTypes = [];
+    private List<ScheduleEntry> _allEntries = [];
     private Dictionary<string, ScheduleEntry> _entriesById = new(StringComparer.OrdinalIgnoreCase);
     private bool _suppressEvents;
 
@@ -50,9 +51,11 @@ public partial class TaskReminderPanel : System.Windows.Controls.UserControl
         _allTasks = allTasks.ToList();
         _categories = categories.ToList();
         _taskTypes = taskTypes.ToList();
+        _allEntries = allEntries.ToList();
         _entriesById = allEntries.ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
 
         PopulateDropdowns();
+        UpdateQuickLinkedBlockSelector();
         ApplyFiltersAndBind(localNow);
     }
 
@@ -92,6 +95,53 @@ public partial class TaskReminderPanel : System.Windows.Controls.UserControl
         FilterCategoryCombo.SelectedItem = filterCats.FirstOrDefault(o => o.Key == selectedFilterCat) ?? filterCats[0];
 
         _suppressEvents = false;
+    }
+
+    private void UpdateQuickLinkedBlockSelector()
+    {
+        if (QuickLinkedBlockBar is null || QuickLinkedBlockCombo is null || QuickCategoryCombo is null)
+            return;
+
+        var selectedCatKey = (QuickCategoryCombo.SelectedItem as ComboOption)?.Key ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(selectedCatKey))
+        {
+            QuickLinkedBlockBar.Visibility = Visibility.Collapsed;
+            QuickLinkedBlockCombo.ItemsSource = null;
+            return;
+        }
+
+        var matchingEntries = _allEntries
+            .Where(e => string.Equals(e.CategoryKey, selectedCatKey, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => e.Title, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => SlotSelectionMerger.DaySortOrder(e.DayOfWeek))
+            .ThenBy(e => e.StartSlotIndex)
+            .ToList();
+
+        if (matchingEntries.Count == 0)
+        {
+            QuickLinkedBlockBar.Visibility = Visibility.Collapsed;
+            QuickLinkedBlockCombo.ItemsSource = null;
+            return;
+        }
+
+        var catName = _categories.FirstOrDefault(c => string.Equals(c.Key, selectedCatKey, StringComparison.OrdinalIgnoreCase))?.Name ?? selectedCatKey;
+        QuickLinkedBlockLabel.Text = $"{catName} block:";
+
+        var prevSelected = (QuickLinkedBlockCombo.SelectedItem as ComboOption)?.Key ?? string.Empty;
+        var options = new List<ComboOption> { new() { Key = "", Label = "None (general)" } };
+        foreach (var e in matchingEntries)
+        {
+            var slotRange = e.EndSlotIndex > e.StartSlotIndex ? $"{e.StartSlotIndex}–{e.EndSlotIndex}" : $"{e.StartSlotIndex}";
+            options.Add(new ComboOption
+            {
+                Key = e.Id,
+                Label = $"{e.Title} ({SlotSelectionMerger.ShortDayName(e.DayOfWeek)} · {slotRange})"
+            });
+        }
+
+        QuickLinkedBlockCombo.ItemsSource = options;
+        QuickLinkedBlockCombo.SelectedItem = options.FirstOrDefault(o => o.Key == prevSelected) ?? options[0];
+        QuickLinkedBlockBar.Visibility = Visibility.Visible;
     }
 
     private void ApplyFiltersAndBind(DateTime localNow)
@@ -198,18 +248,47 @@ public partial class TaskReminderPanel : System.Windows.Controls.UserControl
             return;
         }
 
+        if (!TimeInputParser.TryParseFlexibleTime(QuickDueTimeBox.Text, out var dueTime, out var formattedTime))
+        {
+            QuickErrorText.Text = "Invalid time. Use HHmm (e.g. 1430) or HH:mm, or leave empty.";
+            QuickErrorText.Visibility = Visibility.Visible;
+            QuickDueTimeBox.Focus();
+            return;
+        }
+
+        QuickErrorText.Visibility = Visibility.Collapsed;
+        if (dueTime.HasValue)
+        {
+            QuickDueTimeBox.Text = formattedTime;
+        }
+
         var catKey = (QuickCategoryCombo.SelectedItem as ComboOption)?.Key;
         var typeName = (QuickTypeCombo.SelectedItem as ComboOption)?.Key ?? "Task";
         DateOnly? dueDate = QuickDueDatePicker.SelectedDate.HasValue
             ? DateOnly.FromDateTime(QuickDueDatePicker.SelectedDate.Value)
-            : null;
+            : (dueTime.HasValue ? DateOnly.FromDateTime(DateTime.Now) : null);
+
+        string? entryId = null;
+        string? boardId = null;
+        if (QuickLinkedBlockBar.Visibility == Visibility.Visible)
+        {
+            var selectedEntryKey = (QuickLinkedBlockCombo.SelectedItem as ComboOption)?.Key;
+            if (!string.IsNullOrWhiteSpace(selectedEntryKey) && _entriesById.TryGetValue(selectedEntryKey, out var linked))
+            {
+                entryId = linked.Id;
+                boardId = linked.BoardId;
+            }
+        }
 
         var task = new TaskItem
         {
             Title = title,
             CategoryKey = string.IsNullOrWhiteSpace(catKey) ? null : catKey,
+            BoardId = boardId,
+            ScheduleEntryId = entryId,
             TaskType = typeName,
             DueDate = dueDate,
+            DueTime = dueTime,
             Priority = TaskPriority.Normal,
             Status = TaskItemStatus.Pending,
             CreatedAtUtc = DateTime.UtcNow
@@ -217,6 +296,8 @@ public partial class TaskReminderPanel : System.Windows.Controls.UserControl
 
         QuickTitleBox.Text = string.Empty;
         QuickDueDatePicker.SelectedDate = null;
+        QuickDueTimeBox.Text = string.Empty;
+        if (QuickLinkedBlockCombo.Items.Count > 0) QuickLinkedBlockCombo.SelectedIndex = 0;
         QuickTaskAdded?.Invoke(task);
     }
 
@@ -231,8 +312,49 @@ public partial class TaskReminderPanel : System.Windows.Controls.UserControl
         }
     }
 
+    private void QuickDueTimeBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            QuickAddSubmit();
+            e.Handled = true;
+        }
+    }
+
+    private void QuickDueTimeBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(QuickDueTimeBox.Text))
+        {
+            QuickErrorText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (TimeInputParser.TryParseFlexibleTime(QuickDueTimeBox.Text, out var parsed, out var formatted))
+        {
+            if (parsed.HasValue) QuickDueTimeBox.Text = formatted;
+            QuickErrorText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            QuickErrorText.Text = "Invalid time. Use HHmm (e.g. 1430) or HH:mm.";
+            QuickErrorText.Visibility = Visibility.Visible;
+        }
+    }
+
     private void QuickTitleBox_TextChanged(object sender, TextChangedEventArgs e) =>
         QuickTitlePlaceholder.Visibility = string.IsNullOrEmpty(QuickTitleBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+
+    private void QuickDueTimeBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        QuickDueTimePlaceholder.Visibility = string.IsNullOrEmpty(QuickDueTimeBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        if (QuickErrorText.Visibility == Visibility.Visible) QuickErrorText.Visibility = Visibility.Collapsed;
+    }
+
+    private void QuickCategoryCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressEvents) return;
+        UpdateQuickLinkedBlockSelector();
+    }
 
     private void FilterChanged(object sender, RoutedEventArgs e)
     {

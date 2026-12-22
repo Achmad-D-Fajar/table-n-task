@@ -118,6 +118,22 @@ public sealed class PlannerRepository
                 slots_json TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS scheduled_board_updates (
+                id TEXT PRIMARY KEY,
+                board_id TEXT NOT NULL,
+                effective_date TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                preset_key TEXT NOT NULL DEFAULT '',
+                active_days_json TEXT NOT NULL,
+                slots_json TEXT NOT NULL,
+                replace_entries INTEGER NOT NULL DEFAULT 0,
+                entries_json TEXT NOT NULL,
+                is_applied INTEGER NOT NULL DEFAULT 0,
+                applied_at_utc TEXT NULL,
+                created_at_utc TEXT NOT NULL,
+                FOREIGN KEY (board_id) REFERENCES schedule_boards(id) ON DELETE CASCADE
+            );
+
             CREATE TABLE IF NOT EXISTS notified_events (
                 event_key TEXT PRIMARY KEY,
                 notified_at_utc TEXT NOT NULL
@@ -125,6 +141,7 @@ public sealed class PlannerRepository
 
             CREATE INDEX IF NOT EXISTS idx_entries_board_day ON schedule_entries (board_id, day_of_week, start_slot_index);
             CREATE INDEX IF NOT EXISTS idx_tasks_status_due ON tasks (status, due_date);
+            CREATE INDEX IF NOT EXISTS idx_sched_updates_pending ON scheduled_board_updates (is_applied, effective_date);
             """;
         cmd.ExecuteNonQuery();
     }
@@ -604,6 +621,170 @@ public sealed class PlannerRepository
         tx.Commit();
     }
 
+    public void ReplaceAllEntriesForBoard(string boardId, IEnumerable<ScheduleEntry> newEntries)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+
+        using (var unlink = conn.CreateCommand())
+        {
+            unlink.Transaction = tx;
+            unlink.CommandText = "UPDATE tasks SET schedule_entry_id = NULL WHERE board_id = $boardId;";
+            unlink.Parameters.AddWithValue("$boardId", boardId);
+            unlink.ExecuteNonQuery();
+        }
+
+        using (var clear = conn.CreateCommand())
+        {
+            clear.Transaction = tx;
+            clear.CommandText = "DELETE FROM schedule_entries WHERE board_id = $boardId;";
+            clear.Parameters.AddWithValue("$boardId", boardId);
+            clear.ExecuteNonQuery();
+        }
+
+        foreach (var raw in newEntries)
+        {
+            var entry = raw.Clone();
+            entry.BoardId = boardId;
+            if (string.IsNullOrWhiteSpace(entry.Id))
+            {
+                entry.Id = Guid.NewGuid().ToString("N")[..12];
+            }
+            if (entry.EndSlotIndex < entry.StartSlotIndex)
+            {
+                (entry.StartSlotIndex, entry.EndSlotIndex) = (entry.EndSlotIndex, entry.StartSlotIndex);
+            }
+
+            using var ins = conn.CreateCommand();
+            ins.Transaction = tx;
+            ins.CommandText = """
+                INSERT INTO schedule_entries (id, board_id, day_of_week, start_slot_index, end_slot_index, title, location, subtitle, category_key, color_override)
+                VALUES ($id, $boardId, $day, $start, $end, $title, $loc, $sub, $cat, $color);
+                """;
+            ins.Parameters.AddWithValue("$id", entry.Id);
+            ins.Parameters.AddWithValue("$boardId", entry.BoardId);
+            ins.Parameters.AddWithValue("$day", (int)entry.DayOfWeek);
+            ins.Parameters.AddWithValue("$start", entry.StartSlotIndex);
+            ins.Parameters.AddWithValue("$end", entry.EndSlotIndex);
+            ins.Parameters.AddWithValue("$title", entry.Title.Trim());
+            ins.Parameters.AddWithValue("$loc", entry.Location.Trim());
+            ins.Parameters.AddWithValue("$sub", entry.Subtitle.Trim());
+            ins.Parameters.AddWithValue("$cat", string.IsNullOrWhiteSpace(entry.CategoryKey) ? "general" : entry.CategoryKey);
+            ins.Parameters.AddWithValue("$color", entry.ColorOverride.Trim());
+            ins.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+
+    // ---- Scheduled Board Updates ----
+
+    public List<ScheduledBoardUpdate> GetScheduledUpdates(string? boardId = null, bool includeApplied = false)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        var clauses = new List<string>();
+        if (!string.IsNullOrWhiteSpace(boardId))
+        {
+            clauses.Add("board_id = $boardId");
+            cmd.Parameters.AddWithValue("$boardId", boardId);
+        }
+        if (!includeApplied)
+        {
+            clauses.Add("is_applied = 0");
+        }
+        var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
+        cmd.CommandText = $"""
+            SELECT id, board_id, effective_date, label, preset_key, active_days_json, slots_json, replace_entries, entries_json, is_applied, applied_at_utc, created_at_utc
+            FROM scheduled_board_updates
+            {where}
+            ORDER BY effective_date, created_at_utc;
+            """;
+
+        using var reader = cmd.ExecuteReader();
+        var list = new List<ScheduledBoardUpdate>();
+        while (reader.Read())
+        {
+            var days = JsonSerializer.Deserialize<List<DayOfWeek>>(reader.GetString(5)) ?? [];
+            var slots = JsonSerializer.Deserialize<List<TimeSlotDefinition>>(reader.GetString(6)) ?? [];
+            var entries = JsonSerializer.Deserialize<List<ScheduleEntry>>(reader.GetString(8)) ?? [];
+            list.Add(new ScheduledBoardUpdate
+            {
+                Id = reader.GetString(0),
+                BoardId = reader.GetString(1),
+                EffectiveDate = DateOnly.Parse(reader.GetString(2)),
+                Label = reader.GetString(3),
+                PresetKey = reader.GetString(4),
+                ActiveDays = days.Count > 0 ? days : [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday],
+                Slots = SchedulePresets.NormalizeSlots(slots),
+                ReplaceEntries = reader.GetInt32(7) == 1,
+                Entries = entries,
+                IsApplied = reader.GetInt32(9) == 1,
+                AppliedAtUtc = reader.IsDBNull(10) ? null : (DateTime.TryParse(reader.GetString(10), out var appDt) ? appDt : null),
+                CreatedAtUtc = DateTime.TryParse(reader.GetString(11), out var crDt) ? crDt : DateTime.UtcNow
+            });
+        }
+        return list;
+    }
+
+    public void UpsertScheduledUpdate(ScheduledBoardUpdate update)
+    {
+        if (string.IsNullOrWhiteSpace(update.Id))
+        {
+            update.Id = Guid.NewGuid().ToString("N")[..12];
+        }
+
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO scheduled_board_updates (id, board_id, effective_date, label, preset_key, active_days_json, slots_json, replace_entries, entries_json, is_applied, applied_at_utc, created_at_utc)
+            VALUES ($id, $boardId, $date, $label, $preset, $days, $slots, $replace, $entries, $applied, $appliedAt, $created)
+            ON CONFLICT(id) DO UPDATE SET
+                board_id = excluded.board_id,
+                effective_date = excluded.effective_date,
+                label = excluded.label,
+                preset_key = excluded.preset_key,
+                active_days_json = excluded.active_days_json,
+                slots_json = excluded.slots_json,
+                replace_entries = excluded.replace_entries,
+                entries_json = excluded.entries_json,
+                is_applied = excluded.is_applied,
+                applied_at_utc = excluded.applied_at_utc;
+            """;
+        cmd.Parameters.AddWithValue("$id", update.Id);
+        cmd.Parameters.AddWithValue("$boardId", update.BoardId);
+        cmd.Parameters.AddWithValue("$date", update.EffectiveDate.ToString("yyyy-MM-dd"));
+        cmd.Parameters.AddWithValue("$label", update.Label.Trim());
+        cmd.Parameters.AddWithValue("$preset", update.PresetKey);
+        cmd.Parameters.AddWithValue("$days", JsonSerializer.Serialize(update.ActiveDays));
+        cmd.Parameters.AddWithValue("$slots", JsonSerializer.Serialize(SchedulePresets.NormalizeSlots(update.Slots)));
+        cmd.Parameters.AddWithValue("$replace", update.ReplaceEntries ? 1 : 0);
+        cmd.Parameters.AddWithValue("$entries", JsonSerializer.Serialize(update.Entries));
+        cmd.Parameters.AddWithValue("$applied", update.IsApplied ? 1 : 0);
+        cmd.Parameters.AddWithValue("$appliedAt", update.AppliedAtUtc.HasValue ? update.AppliedAtUtc.Value.ToString("O") : DBNull.Value);
+        cmd.Parameters.AddWithValue("$created", update.CreatedAtUtc.ToString("O"));
+        cmd.ExecuteNonQuery();
+    }
+
+    public void MarkScheduledUpdateApplied(string updateId, DateTime appliedAtUtc)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE scheduled_board_updates SET is_applied = 1, applied_at_utc = $at WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", updateId);
+        cmd.Parameters.AddWithValue("$at", appliedAtUtc.ToString("O"));
+        cmd.ExecuteNonQuery();
+    }
+
+    public void DeleteScheduledUpdate(string updateId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM scheduled_board_updates WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", updateId);
+        cmd.ExecuteNonQuery();
+    }
+
     // ---- Categories & Task Types ----
 
     public List<CategoryDefinition> GetCategories()
@@ -869,7 +1050,7 @@ public sealed class PlannerRepository
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
-        foreach (var table in new[] { "tasks", "schedule_entries", "board_time_slots", "schedule_boards", "custom_presets", "task_types", "categories", "notified_events" })
+        foreach (var table in new[] { "tasks", "scheduled_board_updates", "schedule_entries", "board_time_slots", "schedule_boards", "custom_presets", "task_types", "categories", "notified_events" })
         {
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;

@@ -7,6 +7,8 @@
         MinWidth="480"
         MinHeight="460"
         WindowStartupLocation="CenterOwner"
+        FontFamily="{DynamicResource UiFontFamily}"
+        Foreground="{DynamicResource InkPrimaryBrush}"
         Background="{DynamicResource ChromeBrush}">
     <Border BorderThickness="1" BorderBrush="{DynamicResource BevelDarkBrush}" Padding="12">
         <Grid>
@@ -77,15 +79,43 @@
                           HeadersVisibility="Column"
                           GridLinesVisibility="Horizontal"
                           Background="{DynamicResource SurfaceBrush}"
+                          Foreground="{DynamicResource InkPrimaryBrush}"
                           RowBackground="{DynamicResource SurfaceBrush}"
                           AlternatingRowBackground="{DynamicResource SurfaceAltBrush}"
                           HorizontalGridLinesBrush="{DynamicResource RuleBrush}"
                           BorderThickness="0"
                           FontSize="11.5">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Label" Binding="{Binding Label, UpdateSourceTrigger=PropertyChanged}" Width="120" />
-                        <DataGridTextColumn Header="Start (HH:mm)" Binding="{Binding StartText, UpdateSourceTrigger=PropertyChanged}" Width="110" />
-                        <DataGridTextColumn Header="End (HH:mm)" Binding="{Binding EndText, UpdateSourceTrigger=PropertyChanged}" Width="110" />
+                        <DataGridTextColumn Header="Label" Binding="{Binding Label, UpdateSourceTrigger=PropertyChanged}" Width="120">
+                            <DataGridTextColumn.EditingElementStyle>
+                                <Style TargetType="{x:Type TextBox}">
+                                    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+                                    <Setter Property="CaretBrush" Value="{DynamicResource InkPrimaryBrush}" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                </Style>
+                            </DataGridTextColumn.EditingElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="Start (HH:mm)" Binding="{Binding StartText, UpdateSourceTrigger=PropertyChanged}" Width="110">
+                            <DataGridTextColumn.EditingElementStyle>
+                                <Style TargetType="{x:Type TextBox}">
+                                    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+                                    <Setter Property="CaretBrush" Value="{DynamicResource InkPrimaryBrush}" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                </Style>
+                            </DataGridTextColumn.EditingElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="End (HH:mm)" Binding="{Binding EndText, UpdateSourceTrigger=PropertyChanged}" Width="110">
+                            <DataGridTextColumn.EditingElementStyle>
+                                <Style TargetType="{x:Type TextBox}">
+                                    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+                                    <Setter Property="CaretBrush" Value="{DynamicResource InkPrimaryBrush}" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                </Style>
+                            </DataGridTextColumn.EditingElementStyle>
+                        </DataGridTextColumn>
                         <DataGridCheckBoxColumn Header="Break row" Binding="{Binding IsBreak, UpdateSourceTrigger=PropertyChanged}" Width="90" />
                     </DataGrid.Columns>
                 </DataGrid>

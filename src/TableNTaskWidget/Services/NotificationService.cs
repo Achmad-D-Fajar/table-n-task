@@ -67,6 +67,26 @@ public sealed class NotificationService : IDisposable
         }
     }
 
+    public void ShowScheduleUpdateAppliedToast(string boardName, string label)
+    {
+        try
+        {
+            var body = string.IsNullOrWhiteSpace(label)
+                ? $"Scheduled update applied to {boardName}."
+                : $"{label} applied to {boardName}.";
+            new ToastContentBuilder()
+                .AddArgument("source", "schedule-update")
+                .AddArgument("key", boardName)
+                .AddText("Table Updated")
+                .AddText(Truncate(body, 96))
+                .Show();
+        }
+        catch
+        {
+            // Ignore in headless/non-interactive sessions.
+        }
+    }
+
     public void ShowTestToast()
     {
         try
