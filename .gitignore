@@ -1,0 +1,22 @@
+# Build outputs
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+*.log
+publish/
+
+# Local runtime state & backups (never commit)
+*.db
+*.db-shm
+*.db-wal
+config.local.json
+backups/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

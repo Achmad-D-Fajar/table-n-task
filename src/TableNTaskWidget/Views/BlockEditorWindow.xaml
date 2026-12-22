@@ -1,0 +1,112 @@
+<Window x:Class="TableNTaskWidget.Views.BlockEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Schedule Block"
+        Width="400"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource ChromeBrush}">
+    <Border BorderThickness="1" BorderBrush="{DynamicResource BevelDarkBrush}" Padding="14">
+        <StackPanel>
+            <TextBlock x:Name="HeaderText"
+                       Text="Add schedule block"
+                       FontSize="13.5"
+                       FontWeight="SemiBold"
+                       Margin="0,0,0,3" />
+            <TextBlock x:Name="SpanSummaryText"
+                       FontSize="11"
+                       Foreground="{DynamicResource InkMutedBrush}"
+                       TextWrapping="Wrap"
+                       Typography.NumeralAlignment="Tabular"
+                       Margin="0,0,0,10" />
+
+            <!-- Single-block adjustable span -->
+            <Grid x:Name="SingleSpanPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Day" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
+                    <ComboBox x:Name="DayCombo" Style="{StaticResource RetroComboBox}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Start slot" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
+                    <ComboBox x:Name="StartSlotCombo" Style="{StaticResource RetroComboBox}" />
+                </StackPanel>
+                <StackPanel Grid.Column="4">
+                    <TextBlock Text="End slot" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
+                    <ComboBox x:Name="EndSlotCombo" Style="{StaticResource RetroComboBox}" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="Title" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
+            <TextBox x:Name="TitleBox" Style="{StaticResource RetroTextBox}" Margin="0,0,0,8" />
+
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Location or room" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
+                    <TextBox x:Name="LocationBox" Style="{StaticResource RetroTextBox}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Category" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
+                    <ComboBox x:Name="CategoryCombo" Style="{StaticResource RetroComboBox}" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="Subtitle or note" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,2" />
+            <TextBox x:Name="SubtitleBox"
+                     Style="{StaticResource RetroTextBox}"
+                     MinHeight="48"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto"
+                     Margin="0,0,0,8" />
+
+            <TextBlock x:Name="ValidationText"
+                       Visibility="Collapsed"
+                       FontSize="11"
+                       Foreground="{DynamicResource OverdueTextBrush}"
+                       Margin="0,0,0,8" />
+
+            <Border BorderBrush="{DynamicResource RuleBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                        <Button x:Name="DeleteButton"
+                                Visibility="Collapsed"
+                                Style="{StaticResource RetroButton}"
+                                Content="Delete"
+                                Margin="0,0,6,0"
+                                Click="DeleteButton_Click" />
+                        <Button x:Name="AddLinkedTaskButton"
+                                Visibility="Collapsed"
+                                Style="{StaticResource RetroButton}"
+                                Content="Add linked task"
+                                Click="AddLinkedTaskButton_Click" />
+                    </StackPanel>
+
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Style="{StaticResource RetroButton}"
+                                Content="Cancel"
+                                IsCancel="True"
+                                Margin="0,0,6,0" />
+                        <Button Style="{StaticResource RetroPrimaryButton}"
+                                Content="Save"
+                                IsDefault="True"
+                                Padding="16,3"
+                                Click="SaveButton_Click" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+    </Border>
+</Window>
