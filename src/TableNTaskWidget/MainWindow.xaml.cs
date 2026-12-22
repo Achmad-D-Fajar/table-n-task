@@ -300,6 +300,10 @@ public partial class MainWindow : Window
         LockIconPath.Data = (Geometry)FindResource(locked ? "IconLockGeo" : "IconUnlockGeo");
         QuietIconPath.Data = (Geometry)FindResource(quiet ? "IconBellOffGeo" : "IconBellGeo");
         ResizeMode = locked ? ResizeMode.NoResize : ResizeMode.CanResizeWithGrip;
+        if (System.Windows.Shell.WindowChrome.GetWindowChrome(this) is { } chrome)
+        {
+            chrome.ResizeBorderThickness = locked ? new Thickness(0) : new Thickness(5);
+        }
         _app.TrayService.UpdateStates(locked, quiet);
     }
 
