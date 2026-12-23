@@ -18,7 +18,10 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _clockTimer;
     private bool _suppressBoardEvents;
     private bool _isTodayMode;
+    private bool _allowClose;
     private ScheduleBoard? _activeBoard;
+
+    public void AllowCloseForExit() => _allowClose = true;
 
     public MainWindow(App app)
     {
@@ -78,9 +81,12 @@ public partial class MainWindow : Window
 
         Closing += (_, e) =>
         {
-            e.Cancel = true;
-            SaveWindowBounds();
-            Hide();
+            if (!_allowClose)
+            {
+                e.Cancel = true;
+                SaveWindowBounds();
+                Hide();
+            }
         };
     }
 
@@ -114,6 +120,15 @@ public partial class MainWindow : Window
     {
         _app.Config.LockPosition = !_app.Config.LockPosition;
         _app.ConfigService.SaveConfig(_app.Config);
+        UpdateChromeToggles();
+    }
+
+    public void TogglePinMode()
+    {
+        var currentlyPinned = !string.Equals(_app.Config.PinMode, "NormalFloating", StringComparison.OrdinalIgnoreCase);
+        _app.Config.PinMode = currentlyPinned ? "NormalFloating" : "DesktopPinned";
+        _app.ConfigService.SaveConfig(_app.Config);
+        _pinService.ApplyPinMode(!currentlyPinned);
         UpdateChromeToggles();
     }
 
@@ -294,9 +309,13 @@ public partial class MainWindow : Window
     {
         var locked = _app.Config.LockPosition;
         var quiet = _app.Config.QuietMode;
+        var pinned = !string.Equals(_app.Config.PinMode, "NormalFloating", StringComparison.OrdinalIgnoreCase);
 
         TodayModeToggle.IsChecked = _isTodayMode;
         QuietModeToggle.IsChecked = quiet;
+        PinToggle.IsChecked = pinned;
+        LockToggle.IsChecked = locked;
+        LockToggle.ToolTip = locked ? "Unlock position and size" : "Lock position and size";
         LockIconPath.Data = (Geometry)FindResource(locked ? "IconLockGeo" : "IconUnlockGeo");
         QuietIconPath.Data = (Geometry)FindResource(quiet ? "IconBellOffGeo" : "IconBellGeo");
         ResizeMode = locked ? ResizeMode.NoResize : ResizeMode.CanResizeWithGrip;
@@ -591,6 +610,7 @@ public partial class MainWindow : Window
         SaveWindowBounds();
 
     private void QuietModeToggle_Click(object sender, RoutedEventArgs e) => ToggleQuietMode();
+    private void PinToggle_Click(object sender, RoutedEventArgs e) => TogglePinMode();
     private void LockButton_Click(object sender, RoutedEventArgs e) => ToggleLockPosition();
     private void SettingsButton_Click(object sender, RoutedEventArgs e) => OpenSettings();
     private void HideButton_Click(object sender, RoutedEventArgs e) { SaveWindowBounds(); Hide(); }

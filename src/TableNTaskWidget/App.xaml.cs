@@ -27,6 +27,7 @@ public partial class App : System.Windows.Application
 
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        SessionEnding += (_, _) => ExitCleanly();
 
         Paths = new AppPaths();
         ConfigService = new ConfigService(Paths);
@@ -71,6 +72,7 @@ public partial class App : System.Windows.Application
     {
         ReminderScheduler?.Dispose();
         _mainWindow?.SaveWindowBounds();
+        _mainWindow?.AllowCloseForExit();
         TrayService?.Dispose();
         ThemeManager?.Dispose();
         NotificationService?.Dispose();

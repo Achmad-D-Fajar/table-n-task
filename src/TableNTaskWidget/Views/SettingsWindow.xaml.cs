@@ -12,6 +12,7 @@ namespace TableNTaskWidget.Views;
 public partial class SettingsWindow : Window
 {
     private readonly App _app;
+    private bool _loading;
     public bool SettingsChanged { get; private set; }
     public bool ExitRequested { get; private set; }
 
@@ -19,6 +20,8 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
         _app = app;
+        SourceInitialized += (_, _) => DesktopPinService.ApplyDwmRetroFrame(this);
+        _loading = true;
 
         var cfg = _app.Config;
         PinDesktopRadio.IsChecked = !string.Equals(cfg.PinMode, "NormalFloating", StringComparison.OrdinalIgnoreCase);
@@ -37,6 +40,7 @@ public partial class SettingsWindow : Window
 
         LoadThemes();
         LoadCategoriesAndTypes();
+        _loading = false;
     }
 
     private void LoadThemes()
@@ -58,14 +62,21 @@ public partial class SettingsWindow : Window
             .ToList();
     }
 
-    private void ApplyTheme_Click(object sender, RoutedEventArgs e)
+    private void ThemeCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (ThemeCombo.SelectedItem is not ComboOption opt) return;
+        if (_loading || ThemeCombo.SelectedItem is not ComboOption opt) return;
         _app.Config.ThemeName = opt.Key;
         _app.ConfigService.SaveConfig(_app.Config);
         _app.ThemeManager.ApplyTheme(opt.Key);
         SettingsChanged = true;
     }
+
+    private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == System.Windows.Input.MouseButtonState.Pressed) DragMove();
+    }
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 
     private void OpenThemesFolder_Click(object sender, RoutedEventArgs e) => OpenFolder(_app.Paths.ThemesDir);
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e) => OpenFolder(_app.Paths.BaseDir);

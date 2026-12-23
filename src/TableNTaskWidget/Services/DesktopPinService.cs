@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace TableNTaskWidget.Services;
 
@@ -22,7 +23,9 @@ public sealed class DesktopPinService : IDisposable
     private static readonly IntPtr HwndTop = IntPtr.Zero;
 
     private readonly Window _window;
+    private readonly uint _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
     private HwndSource? _hwndSource;
+    private DispatcherTimer? _repinTimer;
     private bool _isPinnedToDesktop = true;
     private bool _disposed;
 
@@ -47,6 +50,25 @@ public sealed class DesktopPinService : IDisposable
 
         ApplyDwmRetroFrame(hwnd);
         ApplyPinMode(pinToDesktop);
+
+        if (pinToDesktop)
+        {
+            _repinTimer?.Stop();
+            _repinTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+            _repinTimer.Tick += (_, _) =>
+            {
+                _repinTimer?.Stop();
+                if (!_disposed && _isPinnedToDesktop)
+                    ApplyPinMode(true);
+            };
+            _repinTimer.Start();
+        }
+    }
+
+    public static void ApplyDwmRetroFrame(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd != IntPtr.Zero) ApplyDwmRetroFrame(hwnd);
     }
 
     private static void ApplyDwmRetroFrame(IntPtr hwnd)
@@ -134,6 +156,10 @@ public sealed class DesktopPinService : IDisposable
             pos.hwndInsertAfter = HwndBottom;
             Marshal.StructureToPtr(pos, lParam, false);
         }
+        else if (_taskbarCreatedMsg != 0 && msg == (int)_taskbarCreatedMsg && _isPinnedToDesktop)
+        {
+            ApplyPinMode(true);
+        }
         return IntPtr.Zero;
     }
 
@@ -163,6 +189,8 @@ public sealed class DesktopPinService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _repinTimer?.Stop();
+        _repinTimer = null;
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
     }
@@ -180,6 +208,9 @@ public sealed class DesktopPinService : IDisposable
     }
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string lpString);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindow(string? lpClassName, string? lpWindowName);
