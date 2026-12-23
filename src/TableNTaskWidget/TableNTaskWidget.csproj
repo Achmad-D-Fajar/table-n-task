@@ -10,6 +10,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>TableNTaskWidget</RootNamespace>
     <AssemblyName>TableNTaskWidget</AssemblyName>
+    <Product>Task &amp; Table</Product>
+    <Title>Task &amp; Table</Title>
     <ApplicationIcon>Assets\table-n-task.ico</ApplicationIcon>
   </PropertyGroup>
 

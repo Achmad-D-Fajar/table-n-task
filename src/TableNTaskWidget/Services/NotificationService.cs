@@ -94,7 +94,7 @@ public sealed class NotificationService : IDisposable
             new ToastContentBuilder()
                 .AddArgument("source", "test")
                 .AddArgument("key", "test")
-                .AddText("Table & Task")
+                .AddText("Task & Table")
                 .AddText("Local schedule and task notifications are working.")
                 .Show();
         }

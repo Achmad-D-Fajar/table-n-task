@@ -13,23 +13,31 @@ $shell = New-Object -ComObject WScript.Shell
 $workingDir = Split-Path -Parent $exePath
 
 $desktopPath = [Environment]::GetFolderPath("Desktop")
-$desktopShortcutPath = Join-Path $desktopPath "Table & Task.lnk"
+$oldDesktopShortcut = Join-Path $desktopPath "Table & Task.lnk"
+if (Test-Path $oldDesktopShortcut) {
+    Remove-Item $oldDesktopShortcut -Force -ErrorAction SilentlyContinue
+}
+$desktopShortcutPath = Join-Path $desktopPath "Task & Table.lnk"
 $desktopShortcut = $shell.CreateShortcut($desktopShortcutPath)
 $desktopShortcut.TargetPath = $exePath
 $desktopShortcut.WorkingDirectory = $workingDir
 $desktopShortcut.IconLocation = "$exePath,0"
-$desktopShortcut.Description = "Table & Task (Local Schedule Timetable & Task Reminder)"
+$desktopShortcut.Description = "Task & Table (Local Task Reminder & Schedule Timetable)"
 $desktopShortcut.Save()
 Write-Output "Created Desktop shortcut: $desktopShortcutPath"
 
 if (-not $SkipStartMenu) {
     $programsPath = [Environment]::GetFolderPath("Programs")
-    $startShortcutPath = Join-Path $programsPath "Table & Task.lnk"
+    $oldStartShortcut = Join-Path $programsPath "Table & Task.lnk"
+    if (Test-Path $oldStartShortcut) {
+        Remove-Item $oldStartShortcut -Force -ErrorAction SilentlyContinue
+    }
+    $startShortcutPath = Join-Path $programsPath "Task & Table.lnk"
     $startShortcut = $shell.CreateShortcut($startShortcutPath)
     $startShortcut.TargetPath = $exePath
     $startShortcut.WorkingDirectory = $workingDir
     $startShortcut.IconLocation = "$exePath,0"
-    $startShortcut.Description = "Table & Task (Local Schedule Timetable & Task Reminder)"
+    $startShortcut.Description = "Task & Table (Local Task Reminder & Schedule Timetable)"
     $startShortcut.Save()
     Write-Output "Created Start Menu shortcut: $startShortcutPath"
 }

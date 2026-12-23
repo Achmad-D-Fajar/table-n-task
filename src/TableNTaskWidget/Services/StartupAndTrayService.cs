@@ -29,7 +29,17 @@ public sealed class StartupAndTrayService : IDisposable
     {
         if (_notifyIcon is not null) return;
 
-        _generatedIcon = CreateWarmGridIcon();
+        try
+        {
+            var streamInfo = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/table-n-task.ico"));
+            if (streamInfo is not null)
+            {
+                using var s = streamInfo.Stream;
+                _generatedIcon = new Icon(s);
+            }
+        }
+        catch { }
+        _generatedIcon ??= CreateWarmGridIcon();
 
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("Show Widget", null, (_, _) => ShowRequested?.Invoke());
@@ -55,7 +65,7 @@ public sealed class StartupAndTrayService : IDisposable
         _notifyIcon = new WinForms.NotifyIcon
         {
             Icon = _generatedIcon,
-            Text = "Table & Task",
+            Text = "Task & Table",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -72,10 +82,10 @@ public sealed class StartupAndTrayService : IDisposable
     {
         if (_notifyIcon is null) return;
         _notifyIcon.Text = overdueTasks > 0
-            ? $"Table & Task ({openTasks} open, {overdueTasks} overdue)"
+            ? $"Task & Table ({openTasks} open, {overdueTasks} overdue)"
             : openTasks > 0
-                ? $"Table & Task ({openTasks} open tasks)"
-                : "Table & Task";
+                ? $"Task & Table ({openTasks} open tasks)"
+                : "Task & Table";
     }
 
     public static void SetAutoStart(bool enabled)
@@ -135,12 +145,20 @@ public sealed class StartupAndTrayService : IDisposable
 
             dynamic shell = Activator.CreateInstance(shellType)!;
             var desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            shortcutPath = System.IO.Path.Combine(desktopDir, "Table & Task.lnk");
+            var oldShortcutPath = System.IO.Path.Combine(desktopDir, "Table & Task.lnk");
+            try
+            {
+                if (System.IO.File.Exists(oldShortcutPath))
+                    System.IO.File.Delete(oldShortcutPath);
+            }
+            catch { }
+
+            shortcutPath = System.IO.Path.Combine(desktopDir, "Task & Table.lnk");
             var shortcut = shell.CreateShortcut(shortcutPath);
             shortcut.TargetPath = exePath;
             shortcut.WorkingDirectory = System.IO.Path.GetDirectoryName(exePath) ?? string.Empty;
             shortcut.IconLocation = $"{exePath},0";
-            shortcut.Description = "Table & Task (Local Schedule Timetable & Task Reminder)";
+            shortcut.Description = "Task & Table (Local Task Reminder & Schedule Timetable)";
             shortcut.Save();
             return true;
         }

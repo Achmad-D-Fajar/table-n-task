@@ -898,22 +898,6 @@
     </Style>
 
     <!-- Implicit dark-theme-safe control styles (no implicit TextBlock Foreground!) -->
-    <Style TargetType="{x:Type RadioButton}">
-        <Setter Property="FontFamily" Value="{DynamicResource UiFontFamily}" />
-        <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FocusVisualStyle" Value="{StaticResource RetroFocusVisual}" />
-    </Style>
-
-    <Style TargetType="{x:Type CheckBox}" BasedOn="{StaticResource RetroCheckBox}" />
-
-    <Style TargetType="{x:Type TabControl}">
-        <Setter Property="FontFamily" Value="{DynamicResource UiFontFamily}" />
-        <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
-        <Setter Property="Background" Value="{DynamicResource ChromeBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BevelDarkBrush}" />
-    </Style>
-
     <Style TargetType="{x:Type ListBox}">
         <Setter Property="FontFamily" Value="{DynamicResource UiFontFamily}" />
         <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
@@ -1050,44 +1034,12 @@
     </Style>
 
     <Style TargetType="{x:Type TabControl}">
+        <Setter Property="FontFamily" Value="{DynamicResource UiFontFamily}" />
+        <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
         <Setter Property="Background" Value="{DynamicResource ChromeBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BevelDarkBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="2" />
-    </Style>
-
-    <Style TargetType="{x:Type TabItem}">
-        <Setter Property="FontFamily" Value="{DynamicResource UiFontFamily}" />
-        <Setter Property="FontSize" Value="11.5" />
-        <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
-        <Setter Property="Padding" Value="10,4" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="{x:Type TabItem}">
-                    <Border x:Name="TabBorder"
-                            Margin="0,0,2,0"
-                            Padding="{TemplateBinding Padding}"
-                            Background="{DynamicResource ChromeBrush}"
-                            BorderBrush="{DynamicResource BevelDarkBrush}"
-                            BorderThickness="1,1,1,0"
-                            SnapsToDevicePixels="True">
-                        <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource SurfaceBrush}" />
-                            <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource BevelOuterDarkBrush}" />
-                            <Setter Property="FontWeight" Value="SemiBold" />
-                            <Setter Property="Panel.ZIndex" Value="2" />
-                        </Trigger>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource HoverBrush}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
     </Style>
 
     <!-- Sunken ledger container -->

@@ -1,4 +1,4 @@
-# Table & Task
+# Task & Table
 
 A lightweight, **100% local and offline** desktop widget for **Windows 10/11** built with **C# (.NET 8 WPF)**. Styled as a warm classic Windows 95/98 sibling to **Retro Inbox Widget**, it pins cleanly to your desktop (survives `Win+D`) and pairs a customizable **Schedule Timetable** on top with a generalized **Task Reminder** ledger below.
 
